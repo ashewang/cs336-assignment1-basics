@@ -102,3 +102,32 @@ def scaled_dot_product_attention(Q, K, V, mask=None):
     if mask is not None:
         scores = scores.masked_fill(mask == 0, float('-inf'))
     return softmax(scores, dim=-1) @ V
+
+class MultiHeadAttention(torch.nn.Module):
+    def __init__(self, d_model: int, num_heads: int, device=None, dtype=None):
+        super().__init__()
+        self.d_model = d_model
+        self.n_heads = num_heads
+        self.device = device
+        self.dtype = dtype
+        self.wq = torch.nn.Linear(d_model, d_model, bias=False, device=device, dtype=dtype)
+        self.wk = torch.nn.Linear(d_model, d_model, bias=False, device=device, dtype=dtype)
+        self.wv = torch.nn.Linear(d_model, d_model, bias=False, device=device, dtype=dtype)
+        self.wo = torch.nn.Linear(d_model, d_model, bias=False, device=device, dtype=dtype)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        batch_size, seq_len, d_model = x.shape
+
+        Q = self.wq(x)
+        K = self.wk(x)
+        V = self.wv(x)
+
+        Q = Q.view(batch_size, seq_len, self.n_heads, d_model // self.n_heads).transpose(1, 2)
+        K = K.view(batch_size, seq_len, self.n_heads, d_model // self.n_heads).transpose(1, 2)
+        V = V.view(batch_size, seq_len, self.n_heads, d_model // self.n_heads).transpose(1, 2)
+
+        mask = torch.tril(torch.ones(seq_len, seq_len, device=x.device))
+
+        out = scaled_dot_product_attention(Q, K, V, mask)
+        out = out.transpose(1, 2).contiguous().view(batch_size, seq_len, d_model)
+        return self.wo(out)

@@ -9,7 +9,7 @@ import torch
 from jaxtyping import Bool, Float, Int
 from torch import Tensor
 
-from cs336_basics.module import LinearClass, EmbeddingClass, RMSNormClass, RotaryPositionalEmbedding, SwiGLUClass, scaled_dot_product_attention
+from cs336_basics.module import LinearClass, EmbeddingClass, MultiHeadAttention, RMSNormClass, RotaryPositionalEmbedding, SwiGLUClass, scaled_dot_product_attention
 
 
 def run_linear(
@@ -150,7 +150,12 @@ def run_multihead_self_attention(
         Float[Tensor, " ... sequence_length d_model"]: Tensor with the output of running your optimized, batched multi-headed attention
         implementation with the given QKV projection weights and input features.
     """
-    raise NotImplementedError
+    mha = MultiHeadAttention(d_model, num_heads, device=q_proj_weight.device, dtype=q_proj_weight.dtype)
+    mha.wq.weight.data = q_proj_weight
+    mha.wk.weight.data = k_proj_weight
+    mha.wv.weight.data = v_proj_weight
+    mha.wo.weight.data = o_proj_weight
+    return mha.forward(in_features)
 
 
 def run_multihead_self_attention_with_rope(
