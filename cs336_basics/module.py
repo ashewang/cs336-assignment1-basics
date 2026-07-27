@@ -95,3 +95,10 @@ def softmax(in_features: Float[Tensor, " ..."], dim: int) -> Float[Tensor, " ...
     exp = torch.exp(shifted)
     denom = exp.sum(dim=dim, keepdim=True)
     return exp / denom
+
+def scaled_dot_product_attention(Q, K, V, mask=None):
+    d_k = Q.shape[-1]
+    scores = Q @ K.transpose(-2, -1) / d_k**0.5
+    if mask is not None:
+        scores = scores.masked_fill(mask == 0, float('-inf'))
+    return softmax(scores, dim=-1) @ V
