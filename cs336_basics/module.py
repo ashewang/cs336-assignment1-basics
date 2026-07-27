@@ -1,5 +1,8 @@
 import torch
+from torch import Tensor
 import torch.nn.functional as F
+from jaxtyping import Bool, Float, Int
+
 
 class LinearClass(torch.nn.Module):
     def __init__(self, in_features, out_features, device=None, dtype=None):
@@ -86,3 +89,9 @@ class RotaryPositionalEmbedding(torch.nn.Module):
         out[..., :, 0::2] = out_even
         out[..., :, 1::2] = out_odd
         return out
+
+def softmax(in_features: Float[Tensor, " ..."], dim: int) -> Float[Tensor, " ..."]:
+    shifted = in_features - in_features.max(dim=dim, keepdim=True).values
+    exp = torch.exp(shifted)
+    denom = exp.sum(dim=dim, keepdim=True)
+    return exp / denom
