@@ -9,7 +9,7 @@ import torch
 from jaxtyping import Bool, Float, Int
 from torch import Tensor
 
-from cs336_basics.module import LinearClass, EmbeddingClass, MultiHeadAttention, MultiHeadAttentionWithRoPE, RMSNormClass, RotaryPositionalEmbedding, SwiGLUClass, TransformerBlock, scaled_dot_product_attention
+from cs336_basics.module import LinearClass, EmbeddingClass, MultiHeadAttention, MultiHeadAttentionWithRoPE, RMSNormClass, RotaryPositionalEmbedding, SwiGLUClass, TransformerBlock, TransformerLM, scaled_dot_product_attention
 
 
 def run_linear(
@@ -395,8 +395,25 @@ def run_transformer_lm(
         Float[Tensor, "batch_size sequence_length vocab_size"]: Tensor with the predicted unnormalized
         next-word distribution for each token.
     """
-    raise NotImplementedError
-
+    transformer_lm = TransformerLM(vocab_size, context_length, d_model, num_layers, num_heads, d_ff, rope_theta, device=weights["token_embeddings.weight"].device, dtype=weights["token_embeddings.weight"].dtype)
+    transformer_lm.token_embeddings.weight.data = weights["token_embeddings.weight"]
+    for i in range(num_layers):
+        transformer_lm.layers[i].ln1.weight.data = weights[f"layers.{i}.ln1.weight"]
+        transformer_lm.layers[i].attn.wq.weight.data = weights[f"layers.{i}.attn.q_proj.weight"]
+        transformer_lm.layers[i].attn.wk.weight.data = weights[f"layers.{i}.attn.k_proj.weight"]
+        transformer_lm.layers[i].attn.wv.weight.data = weights[f"layers.{i}.attn.v_proj.weight"]
+        transformer_lm.layers[i].attn.wo.weight.data = weights[f"layers.{i}.attn.output_proj.weight"]
+        transformer_lm.layers[i].ln2.weight.data = weights[f"layers.{i}.ln2.weight"]
+        transformer_lm.layers[i].ffn.w1.weight.data = weights[f"layers.{i}.ffn.w1.weight"]
+        transformer_lm.layers[i].ffn.w2.weight.data = weights[f"layers.{i}.ffn.w2.weight"]
+        transformer_lm.layers[i].ffn.w3.weight.data = weights[f"layers.{i}.ffn.w3.weight"]
+        transformer_lm.layers[i].ffn.w1.bias.data.zero_()
+        transformer_lm.layers[i].ffn.w2.bias.data.zero_()
+        transformer_lm.layers[i].ffn.w3.bias.data.zero_()
+    transformer_lm.ln_final.weight.data = weights["ln_final.weight"]
+    transformer_lm.lm_head.weight.data = weights["lm_head.weight"]
+    transformer_lm.lm_head.bias.data.zero_()
+    return transformer_lm.forward(in_indices)
 
 def run_rmsnorm(
     d_model: int,
