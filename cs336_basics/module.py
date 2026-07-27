@@ -50,16 +50,16 @@ class SwiGLUClass(torch.nn.Module):
         self.d_ff = d_ff if d_ff is not None else int(8 * d_model / 3)
         self.device = device
         self.dtype = dtype
-        self.w1 = torch.nn.Parameter(torch.randn(d_model, self.d_ff, device=device, dtype=dtype))
-        self.w2 = torch.nn.Parameter(torch.randn(self.d_ff, d_model, device=device, dtype=dtype))
-        self.w3 = torch.nn.Parameter(torch.randn(self.d_ff, d_model, device=device, dtype=dtype))
+        self.w1 = LinearClass(d_model, d_ff, device=device, dtype=dtype)
+        self.w2 = LinearClass(d_ff, d_model, device=device, dtype=dtype)
+        self.w3 = LinearClass(d_model, d_ff, device=device, dtype=dtype)
+
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-
-        gate = F.silu(x @ self.w1.T)
-        value = x @ self.w3.T
+        gate = F.silu(self.w1(x))
+        value = self.w3(x)
         hidden = gate * value
-        return hidden @ self.w2.T
+        return self.w2(hidden)
 
 
 class RotaryPositionalEmbedding(torch.nn.Module):
@@ -131,3 +131,53 @@ class MultiHeadAttention(torch.nn.Module):
         out = scaled_dot_product_attention(Q, K, V, mask)
         out = out.transpose(1, 2).contiguous().view(batch_size, seq_len, d_model)
         return self.wo(out)
+
+class MultiHeadAttentionWithRoPE(torch.nn.Module):
+    def __init__(self, d_model: int, num_heads: int, theta: float, max_seq_len: int, device=None, dtype=None):
+        super().__init__()
+        self.d_model = d_model
+        self.n_heads = num_heads
+        self.head_dim = d_model // num_heads
+        self.device = device
+        self.dtype = dtype
+        self.wq = torch.nn.Linear(d_model, d_model, bias=False, device=device, dtype=dtype)
+        self.wk = torch.nn.Linear(d_model, d_model, bias=False, device=device, dtype=dtype)
+        self.wv = torch.nn.Linear(d_model, d_model, bias=False, device=device, dtype=dtype)
+        self.wo = torch.nn.Linear(d_model, d_model, bias=False, device=device, dtype=dtype)
+
+        self.rope = RotaryPositionalEmbedding(
+            theta=theta,
+            d_k=self.head_dim,
+            max_seq_len=max_seq_len,
+            device=device,
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        batch_size, seq_len, d_model = x.shape
+
+        Q = self.wq(x)
+        K = self.wk(x)
+        V = self.wv(x)
+
+        Q = Q.view(batch_size, seq_len, self.n_heads, d_model // self.n_heads).transpose(1, 2)
+        K = K.view(batch_size, seq_len, self.n_heads, d_model // self.n_heads).transpose(1, 2)
+        V = V.view(batch_size, seq_len, self.n_heads, d_model // self.n_heads).transpose(1, 2)
+
+        Q = self.rope(Q)
+        K = self.rope(K)
+        mask = torch.tril(torch.ones(seq_len, seq_len, device=x.device, dtype=torch.bool))
+        out = scaled_dot_product_attention(Q, K, V, mask)
+        out = out.transpose(1, 2).contiguous().view(batch_size, seq_len, self.d_model)
+        return self.wo(out)
+
+class TransformerBlock(torch.nn.Module):
+    def __init__(self, d_model: int, num_heads: int, d_ff: int, device=None, dtype=None):
+        super().__init__()
+        self.ln1 = RMSNormClass(d_model, device=device, dtype=dtype)
+        self.attn = MultiHeadAttention(d_model, num_heads, device=device, dtype=dtype)
+        self.ln2 = RMSNormClass(d_model, device=device, dtype=dtype)
+        self.ffn = SwiGLUClass(d_model, d_ff, device=device, dtype=dtype)
+    def forward(self, x):
+        x = x + self.attn(self.ln1(x))
+        x = x + self.ffn(self.ln2(x))
+        return x

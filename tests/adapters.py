@@ -9,7 +9,7 @@ import torch
 from jaxtyping import Bool, Float, Int
 from torch import Tensor
 
-from cs336_basics.module import LinearClass, EmbeddingClass, MultiHeadAttention, RMSNormClass, RotaryPositionalEmbedding, SwiGLUClass, scaled_dot_product_attention
+from cs336_basics.module import LinearClass, EmbeddingClass, MultiHeadAttention, MultiHeadAttentionWithRoPE, RMSNormClass, RotaryPositionalEmbedding, SwiGLUClass, TransformerBlock, scaled_dot_product_attention
 
 
 def run_linear(
@@ -92,9 +92,9 @@ def run_swiglu(
     # swiglu.w3.weight.data = w3_weight
     
     swiglu = SwiGLUClass(d_model, d_ff, device=w1_weight.device, dtype=w1_weight.dtype)
-    swiglu.w1.data = w1_weight
-    swiglu.w2.data = w2_weight
-    swiglu.w3.data = w3_weight
+    swiglu.w1.weight.data = w1_weight
+    swiglu.w2.weight.data = w2_weight
+    swiglu.w3.weight.data = w3_weight
     return swiglu.forward(in_features)
 
 
@@ -195,8 +195,13 @@ def run_multihead_self_attention_with_rope(
         Float[Tensor, " ... sequence_length d_model"]: Tensor with the output of running your optimized, batched multi-headed attention
         implementation with the given QKV projection weights and input features.
     """
-    raise NotImplementedError
 
+    mha = MultiHeadAttentionWithRoPE(d_model, num_heads, theta, max_seq_len, device=q_proj_weight.device, dtype=q_proj_weight.dtype)
+    mha.wq.weight.data = q_proj_weight
+    mha.wk.weight.data = k_proj_weight
+    mha.wv.weight.data = v_proj_weight
+    mha.wo.weight.data = o_proj_weight
+    return mha.forward(in_features)
 
 def run_rope(
     d_k: int,
@@ -291,8 +296,18 @@ def run_transformer_block(
         Float[Tensor, "batch sequence_length d_model"] Tensor with the output of
         running the Transformer block on the input features while using RoPE.
     """
-    raise NotImplementedError
-
+    
+    transformer_block = TransformerBlock(d_model, num_heads, d_ff, device=weights['ln1.weight'].device, dtype=weights['ln1.weight'].dtype)
+    transformer_block.ln1.weight.data = weights['ln1.weight']
+    transformer_block.attn.wq.weight.data = weights['attn.q_proj.weight']
+    transformer_block.attn.wk.weight.data = weights['attn.k_proj.weight']
+    transformer_block.attn.wv.weight.data = weights['attn.v_proj.weight']
+    transformer_block.attn.wo.weight.data = weights['attn.output_proj.weight']
+    transformer_block.ln2.weight.data = weights['ln2.weight']
+    transformer_block.ffn.w1.weight.data = weights['ffn.w1.weight']
+    transformer_block.ffn.w2.weight.data = weights['ffn.w2.weight']
+    transformer_block.ffn.w3.weight.data = weights['ffn.w3.weight']
+    return transformer_block.forward(in_features)
 
 def run_transformer_lm(
     vocab_size: int,
