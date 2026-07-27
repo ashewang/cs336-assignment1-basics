@@ -25,3 +25,16 @@ class EmbeddingClass(torch.nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.weight[x]
+
+class RMSNormClass(torch.nn.Module):
+    def __init__(self, d_model, eps=1e-5, device=None, dtype=None):
+        super().__init__()
+        self.d_model = d_model
+        self.eps = eps
+        self.device = device
+        self.dtype = dtype
+        self.weight = torch.nn.Parameter(torch.ones(d_model, device=device, dtype=dtype))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        reversed_squared_norm = (x.pow(2).mean(dim=-1, keepdim=True) + self.eps).rsqrt()
+        return x * reversed_squared_norm * self.weight
