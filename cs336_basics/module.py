@@ -171,10 +171,10 @@ class MultiHeadAttentionWithRoPE(torch.nn.Module):
         return self.wo(out)
 
 class TransformerBlock(torch.nn.Module):
-    def __init__(self, d_model: int, num_heads: int, d_ff: int, device=None, dtype=None):
+    def __init__(self, d_model: int, num_heads: int, d_ff: int, theta: float, max_seq_len: int, device=None, dtype=None):
         super().__init__()
         self.ln1 = RMSNormClass(d_model, device=device, dtype=dtype)
-        self.attn = MultiHeadAttention(d_model, num_heads, device=device, dtype=dtype)
+        self.attn = MultiHeadAttentionWithRoPE(d_model, num_heads, theta, max_seq_len, device=device, dtype=dtype)
         self.ln2 = RMSNormClass(d_model, device=device, dtype=dtype)
         self.ffn = SwiGLUClass(d_model, d_ff, device=device, dtype=dtype)
     def forward(self, x):

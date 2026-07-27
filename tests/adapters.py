@@ -297,16 +297,23 @@ def run_transformer_block(
         running the Transformer block on the input features while using RoPE.
     """
     
-    transformer_block = TransformerBlock(d_model, num_heads, d_ff, device=weights['ln1.weight'].device, dtype=weights['ln1.weight'].dtype)
-    transformer_block.ln1.weight.data = weights['ln1.weight']
-    transformer_block.attn.wq.weight.data = weights['attn.q_proj.weight']
-    transformer_block.attn.wk.weight.data = weights['attn.k_proj.weight']
-    transformer_block.attn.wv.weight.data = weights['attn.v_proj.weight']
-    transformer_block.attn.wo.weight.data = weights['attn.output_proj.weight']
-    transformer_block.ln2.weight.data = weights['ln2.weight']
-    transformer_block.ffn.w1.weight.data = weights['ffn.w1.weight']
-    transformer_block.ffn.w2.weight.data = weights['ffn.w2.weight']
-    transformer_block.ffn.w3.weight.data = weights['ffn.w3.weight']
+    transformer_block = TransformerBlock(d_model, num_heads, d_ff, theta, max_seq_len, device=weights['ln1.weight'].device, dtype=weights['ln1.weight'].dtype)
+    transformer_block.ln1.weight.data = weights["ln1.weight"]
+
+    transformer_block.attn.wq.weight.data = weights["attn.q_proj.weight"]
+    transformer_block.attn.wk.weight.data = weights["attn.k_proj.weight"]
+    transformer_block.attn.wv.weight.data = weights["attn.v_proj.weight"]
+    transformer_block.attn.wo.weight.data = weights["attn.output_proj.weight"]
+
+    transformer_block.ln2.weight.data = weights["ln2.weight"]
+
+    transformer_block.ffn.w1.weight.data = weights["ffn.w1.weight"]
+    transformer_block.ffn.w2.weight.data = weights["ffn.w2.weight"]
+    transformer_block.ffn.w3.weight.data = weights["ffn.w3.weight"]
+
+    transformer_block.ffn.w1.bias.data.zero_()
+    transformer_block.ffn.w2.bias.data.zero_()
+    transformer_block.ffn.w3.bias.data.zero_()
     return transformer_block.forward(in_features)
 
 def run_transformer_lm(
