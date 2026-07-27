@@ -9,7 +9,7 @@ import torch
 from jaxtyping import Bool, Float, Int
 from torch import Tensor
 
-from cs336_basics.module import LinearClass, EmbeddingClass, RMSNormClass, SwiGLUClass
+from cs336_basics.module import LinearClass, EmbeddingClass, RMSNormClass, RotaryPositionalEmbedding, SwiGLUClass
 
 
 def run_linear(
@@ -212,8 +212,9 @@ def run_rope(
     Returns:
         Float[Tensor, " ... sequence_length d_k"]: Tensor with RoPEd input.
     """
-    raise NotImplementedError
-
+    
+    rope = RotaryPositionalEmbedding(theta, d_k, max_seq_len, device=in_query_or_key.device)
+    return rope.forward(in_query_or_key)
 
 def run_transformer_block(
     d_model: int,

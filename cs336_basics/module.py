@@ -57,3 +57,32 @@ class SwiGLUClass(torch.nn.Module):
         value = x @ self.w3.T
         hidden = gate * value
         return hidden @ self.w2.T
+
+
+class RotaryPositionalEmbedding(torch.nn.Module):
+    def __init__(self, theta: float, d_k: int, max_seq_len: int, device=None):
+        super().__init__()
+        self.theta = theta
+        self.d_k = d_k # Dimension of query and key vectors
+        self.max_seq_len = max_seq_len
+        self.device = device
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        seq_len = x.shape[-2]
+
+        positions = torch.arange(seq_len, device=x.device)
+        dim_indices = torch.arange(0, self.d_k, 2, device=x.device)
+
+        inv_freq = 1.0 / (self.theta ** (dim_indices / self.d_k)) 
+        angles = positions[:, None] * inv_freq[None, :]
+
+        sin = angles.sin()
+        cos = angles.cos()
+        x_even = x[..., :, 0::2]
+        x_odd = x[..., :, 1::2]
+        out_even = x_even * cos - x_odd * sin
+        out_odd = x_even * sin + x_odd * cos
+        out = torch.empty_like(x)
+        out[..., :, 0::2] = out_even
+        out[..., :, 1::2] = out_odd
+        return out
