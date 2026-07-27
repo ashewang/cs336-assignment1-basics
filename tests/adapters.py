@@ -9,7 +9,7 @@ import torch
 from jaxtyping import Bool, Float, Int
 from torch import Tensor
 
-from cs336_basics.module import LinearClass, EmbeddingClass, RMSNormClass
+from cs336_basics.module import LinearClass, EmbeddingClass, RMSNormClass, SwiGLUClass
 
 
 def run_linear(
@@ -90,7 +90,12 @@ def run_swiglu(
     # swiglu.w1.weight.data = w1_weight
     # swiglu.w2.weight.data = w2_weight
     # swiglu.w3.weight.data = w3_weight
-    raise NotImplementedError
+    
+    swiglu = SwiGLUClass(d_model, d_ff, device=w1_weight.device, dtype=w1_weight.dtype)
+    swiglu.w1.data = w1_weight
+    swiglu.w2.data = w2_weight
+    swiglu.w3.data = w3_weight
+    return swiglu.forward(in_features)
 
 
 def run_scaled_dot_product_attention(
