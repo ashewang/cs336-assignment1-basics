@@ -242,3 +242,18 @@ class TransformerLM(torch.nn.Module):
         logits = self.lm_head(x)
 
         return logits
+
+
+def cross_entropy_loss(logits, targets):
+    max_logits = logits.max(dim=-1, keepdim=True).values
+
+    shifted = logits - max_logits
+
+    logsumexp = max_logits.squeeze(-1) + torch.log(torch.exp(shifted).sum(dim=-1))
+    target_logits = torch.gather(
+        logits,
+        dim=-1,
+        index=targets.unsqueeze(-1),
+    ).squeeze(-1)
+    losses = logsumexp - target_logits
+    return losses.mean()
