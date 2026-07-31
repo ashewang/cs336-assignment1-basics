@@ -1,3 +1,4 @@
+import math
 import torch
 from torch import Tensor
 import torch.nn.functional as F
@@ -309,3 +310,18 @@ class AdamW(torch.optim.Optimizer):
                 p.addcdiv_(m, v.sqrt().add(eps), value=-lr_t)
 
         return loss
+
+def get_lr_cosine_schedule(
+    t: int,
+    alpha_max: float,
+    alpha_min: float,
+    t_warmup: int,
+    cosine_cycle_iters: int,
+    ) -> float:
+    if t < t_warmup:
+        return alpha_max * t / t_warmup
+    if t <= cosine_cycle_iters:
+        progress = (t - t_warmup) / (cosine_cycle_iters - t_warmup)
+        cosine = 0.5 * (1 + math.cos(math.pi * progress))
+        return alpha_min + cosine * (alpha_max - alpha_min)
+    return alpha_min
