@@ -257,3 +257,55 @@ def cross_entropy_loss(logits, targets):
     ).squeeze(-1)
     losses = logsumexp - target_logits
     return losses.mean()
+
+
+class AdamW(torch.optim.Optimizer):
+    def __init__(self, params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.0):
+        defaults = {
+            'lr': lr,
+            'betas': betas,
+            'eps': eps,
+            'weight_decay': weight_decay,
+        }
+        super().__init__(params, defaults)
+
+    @torch.no_grad()
+    def step(self, closure=None):
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+        
+        for group in self.param_groups:
+            lr = group['lr']
+            beta1, beta2 = group['betas']
+            eps = group['eps']
+            weight_decay = group['weight_decay']
+
+            for p in group['params']:
+                if p.grad is None:
+                    continue
+
+                grad = p.grad
+                state = self.state[p]
+
+                if len(state) == 0:
+                    state['step'] = 0
+                    state['m'] = torch.zeros_like(p)
+                    state['v'] = torch.zeros_like(p)
+                
+                state['step'] += 1
+                t = state['step']
+                m = state['m']
+                v = state['v']
+
+                m.mul_(beta1).add_(grad, alpha=1 - beta1)
+                v.mul_(beta2).addcmul_(grad, grad, value=1 - beta2)
+
+                lr_t = lr * (1 - beta2**t)**0.5 / (1 - beta1**t)
+
+                if weight_decay != 0:
+                    p.add_(p, alpha= -lr * weight_decay)
+                p.addcdiv_(m, v.sqrt().add(eps), value=-lr_t)
+
+        return loss
