@@ -325,3 +325,17 @@ def get_lr_cosine_schedule(
         cosine = 0.5 * (1 + math.cos(math.pi * progress))
         return alpha_min + cosine * (alpha_max - alpha_min)
     return alpha_min
+
+def gradient_clipping(parameters, max_l2_norm: float) -> None:
+    grads = []
+    for p in parameters:
+        if p.grad is not None:
+            grads.append(p.grad)
+    if len(grads) == 0:
+        return
+    total_norm_squared = sum(torch.sum(g ** 2) for g in grads)
+    total_norm = torch.sqrt(total_norm_squared)
+    if total_norm > max_l2_norm:
+        scale = max_l2_norm / (total_norm + 1e-6)
+        for g in grads:
+            g.mul_(scale)
