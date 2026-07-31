@@ -3,6 +3,7 @@ import torch
 from torch import Tensor
 import torch.nn.functional as F
 from jaxtyping import Bool, Float, Int
+import numpy as np
 
 
 class LinearClass(torch.nn.Module):
@@ -339,3 +340,18 @@ def gradient_clipping(parameters, max_l2_norm: float) -> None:
         scale = max_l2_norm / (total_norm + 1e-6)
         for g in grads:
             g.mul_(scale)
+
+def get_batch(dataset, batch_size: int, context_length: int, device: str):
+    max_start = len(dataset) - context_length - 1
+    starts = np.random.randint(0, max_start + 1, size=batch_size)
+    x_batch = np.stack([
+        dataset[start : start + context_length]
+        for start in starts
+    ])
+    y_batch = np.stack([
+        dataset[start + 1 : start + context_length + 1]
+        for start in starts
+    ])
+    x_tensor = torch.tensor(x_batch, dtype=torch.long, device=device)
+    y_tensor = torch.tensor(y_batch, dtype=torch.long, device=device)
+    return x_tensor, y_tensor
