@@ -1,3 +1,4 @@
+import math
 import torch
 from torch import Tensor
 import torch.nn.functional as F
@@ -242,3 +243,99 @@ class TransformerLM(torch.nn.Module):
         logits = self.lm_head(x)
 
         return logits
+
+
+def cross_entropy_loss(logits, targets):
+    max_logits = logits.max(dim=-1, keepdim=True).values
+
+    shifted = logits - max_logits
+
+    logsumexp = max_logits.squeeze(-1) + torch.log(torch.exp(shifted).sum(dim=-1))
+    target_logits = torch.gather(
+        logits,
+        dim=-1,
+        index=targets.unsqueeze(-1),
+    ).squeeze(-1)
+    losses = logsumexp - target_logits
+    return losses.mean()
+
+
+class AdamW(torch.optim.Optimizer):
+    def __init__(self, params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.0):
+        defaults = {
+            'lr': lr,
+            'betas': betas,
+            'eps': eps,
+            'weight_decay': weight_decay,
+        }
+        super().__init__(params, defaults)
+
+    @torch.no_grad()
+    def step(self, closure=None):
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+        
+        for group in self.param_groups:
+            lr = group['lr']
+            beta1, beta2 = group['betas']
+            eps = group['eps']
+            weight_decay = group['weight_decay']
+
+            for p in group['params']:
+                if p.grad is None:
+                    continue
+
+                grad = p.grad
+                state = self.state[p]
+
+                if len(state) == 0:
+                    state['step'] = 0
+                    state['m'] = torch.zeros_like(p)
+                    state['v'] = torch.zeros_like(p)
+                
+                state['step'] += 1
+                t = state['step']
+                m = state['m']
+                v = state['v']
+
+                m.mul_(beta1).add_(grad, alpha=1 - beta1)
+                v.mul_(beta2).addcmul_(grad, grad, value=1 - beta2)
+
+                lr_t = lr * (1 - beta2**t)**0.5 / (1 - beta1**t)
+
+                if weight_decay != 0:
+                    p.add_(p, alpha= -lr * weight_decay)
+                p.addcdiv_(m, v.sqrt().add(eps), value=-lr_t)
+
+        return loss
+
+def get_lr_cosine_schedule(
+    t: int,
+    alpha_max: float,
+    alpha_min: float,
+    t_warmup: int,
+    cosine_cycle_iters: int,
+    ) -> float:
+    if t < t_warmup:
+        return alpha_max * t / t_warmup
+    if t <= cosine_cycle_iters:
+        progress = (t - t_warmup) / (cosine_cycle_iters - t_warmup)
+        cosine = 0.5 * (1 + math.cos(math.pi * progress))
+        return alpha_min + cosine * (alpha_max - alpha_min)
+    return alpha_min
+
+def gradient_clipping(parameters, max_l2_norm: float) -> None:
+    grads = []
+    for p in parameters:
+        if p.grad is not None:
+            grads.append(p.grad)
+    if len(grads) == 0:
+        return
+    total_norm_squared = sum(torch.sum(g ** 2) for g in grads)
+    total_norm = torch.sqrt(total_norm_squared)
+    if total_norm > max_l2_norm:
+        scale = max_l2_norm / (total_norm + 1e-6)
+        for g in grads:
+            g.mul_(scale)
