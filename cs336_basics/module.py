@@ -1,8 +1,10 @@
 import math
+import os
 import torch
 from torch import Tensor
 import torch.nn.functional as F
 from jaxtyping import Bool, Float, Int
+import numpy as np
 
 
 class LinearClass(torch.nn.Module):
@@ -339,3 +341,256 @@ def gradient_clipping(parameters, max_l2_norm: float) -> None:
         scale = max_l2_norm / (total_norm + 1e-6)
         for g in grads:
             g.mul_(scale)
+
+def get_batch(dataset, batch_size: int, context_length: int, device: str):
+    max_start = len(dataset) - context_length - 1
+    starts = np.random.randint(0, max_start + 1, size=batch_size)
+    x_batch = np.stack([
+        dataset[start : start + context_length]
+        for start in starts
+    ])
+    y_batch = np.stack([
+        dataset[start + 1 : start + context_length + 1]
+        for start in starts
+    ])
+    x_tensor = torch.tensor(x_batch, dtype=torch.long, device=device)
+    y_tensor = torch.tensor(y_batch, dtype=torch.long, device=device)
+    return x_tensor, y_tensor
+
+def save_checkpoint(model, optimizer, iteration, out):
+    checkpoint = {
+        "model": model.state_dict(),
+        "optimizer": optimizer.state_dict(),
+        "iteration": iteration,
+    }
+    torch.save(checkpoint, out)
+
+def load_checkpoint(src, model, optimizer):
+    checkpoint = torch.load(src)
+    model.load_state_dict(checkpoint["model"])
+    optimizer.load_state_dict(checkpoint["optimizer"])
+    return checkpoint["iteration"]
+
+def estimate_validation_loss(model, valid_data, args):
+    model.eval()
+    losses = []
+    with torch.no_grad():
+        for _ in range(args.eval_iters):
+            x, y = get_batch(
+                valid_data,
+                batch_size=args.batch_size,
+                context_length=args.context_length,
+                device=args.device,
+            )
+            logits = model(x)
+            loss = cross_entropy_loss(logits, y)
+            losses.append(loss)
+    model.train()
+    return torch.stack(losses).mean().item()
+
+def load_token_array(path: str):
+    if path.endswith(".npy"):
+        return np.load(path, mmap_mode="r")
+
+    if path.endswith(".txt"):
+        cache_path = f"{path}.tokens.npy"
+        if not os.path.exists(cache_path):
+            with open(path, "rb") as f:
+                data = f.read()
+            tokens = np.frombuffer(data, dtype=np.uint8).astype(np.int64)
+            np.save(cache_path, tokens)
+        return np.load(cache_path, mmap_mode="r")
+
+    raise ValueError(f"Unsupported data file type: {path}")
+
+def train(args):
+    device = args.device
+
+    train_data = load_token_array(args.train_data)
+    valid_data = load_token_array(args.valid_data)
+
+    model = TransformerLM(
+        vocab_size=args.vocab_size,
+        context_length=args.context_length,
+        d_model=args.d_model,
+        num_layers=args.num_layers,
+        num_heads=args.num_heads,
+        d_ff=args.d_ff,
+        rope_theta=args.rope_theta,
+        device=device,
+        dtype=torch.float32,
+    )
+
+    optimizer = AdamW(
+        model.parameters(),
+        lr=args.lr,
+        weight_decay=args.weight_decay,
+    )
+
+    start_iter = 0
+    if args.resume_from is not None:
+        start_iter = load_checkpoint(args.resume_from, model, optimizer)
+
+    logger = ExperimentLogger(args.log_dir, vars(args))
+    model.train()
+
+    for iteration in range(start_iter, args.max_iters):
+        x, y = get_batch(
+            train_data,
+            batch_size=args.batch_size,
+            context_length=args.context_length,
+            device=device,
+        )
+
+        logits = model(x)
+        loss = cross_entropy_loss(logits, y)
+
+        optimizer.zero_grad()
+        loss.backward()
+
+        gradient_clipping(model.parameters(), args.max_grad_norm)
+
+        optimizer.step()
+
+        if iteration % args.log_interval == 0:
+            logger.log(
+                iteration,
+                train_loss=loss.item(),
+                lr=optimizer.param_groups[0]["lr"],
+                tokens_processed=(iteration + 1) * args.batch_size * args.context_length,
+            )
+
+        if iteration % args.eval_interval == 0:
+            val_loss = estimate_validation_loss(
+                model,
+                valid_data,
+                args,
+            )
+            logger.log(iteration, val_loss=val_loss)
+
+        if iteration % args.save_interval == 0:
+            save_checkpoint(
+                model,
+                optimizer,
+                iteration,
+                args.checkpoint_path,
+            )
+            logger.log(iteration, checkpoint_path=args.checkpoint_path)
+
+
+def _get_token_id(tokenizer, token: str) -> int:
+    if token in tokenizer.vocab:
+        return tokenizer.vocab[token]
+    token_bytes = token.encode("utf-8")
+    if token_bytes in tokenizer.vocab:
+        return tokenizer.vocab[token_bytes]
+    raise KeyError(f"Token not found in vocab: {token}")
+def apply_temperature_and_top_p(
+    logits: torch.Tensor,
+    temperature: float = 1.0,
+    top_p: float | None = None,
+) -> torch.Tensor:
+    if temperature == 0:
+        probs = torch.zeros_like(logits)
+        probs[torch.argmax(logits)] = 1.0
+        return probs
+    logits = logits / temperature
+    probs = torch.softmax(logits, dim=-1)
+    if top_p is None:
+        return probs
+    sorted_probs, sorted_indices = torch.sort(probs, descending=True)
+    cumulative_probs = torch.cumsum(sorted_probs, dim=-1)
+    remove = cumulative_probs > top_p
+    remove[1:] = remove[:-1].clone()
+    remove[0] = False
+    keep = ~remove
+    filtered_probs = torch.zeros_like(probs)
+    filtered_probs[sorted_indices[keep]] = sorted_probs[keep]
+    filtered_probs = filtered_probs / filtered_probs.sum()
+    return filtered_probs
+def generate(
+    model,
+    tokenizer,
+    prompt: str,
+    max_new_tokens: int,
+    context_length: int,
+    temperature: float = 1.0,
+    top_p: float | None = None,
+    eos_token: str = "<|endoftext|>",
+    device: str = "cpu",
+) -> str:
+    model.eval()
+    token_ids = tokenizer.encode(prompt)
+    eos_id = _get_token_id(tokenizer, eos_token)
+    for _ in range(max_new_tokens):
+        context_ids = token_ids[-context_length:]
+        x = torch.tensor(
+            [context_ids],
+            dtype=torch.long,
+            device=device,
+        )
+        with torch.no_grad():
+            logits = model(x)
+        next_token_logits = logits[0, -1, :]
+        probs = apply_temperature_and_top_p(
+            next_token_logits,
+            temperature=temperature,
+            top_p=top_p,
+        )
+        next_token_id = torch.multinomial(probs, num_samples=1).item()
+        token_ids.append(next_token_id)
+        if next_token_id == eos_id:
+            break
+    return tokenizer.decode(token_ids)
+
+import json
+import time
+from pathlib import Path
+class ExperimentLogger:
+    def __init__(self, log_dir: str, config: dict):
+        self.log_dir = Path(log_dir)
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.metrics_path = self.log_dir / "metrics.jsonl"
+        self.config_path = self.log_dir / "config.json"
+        self.start_time = time.time()
+        with open(self.config_path, "w") as f:
+            json.dump(config, f, indent=2)
+    def log(self, step: int, **metrics):
+        record = {
+            "step": step,
+            "wall_time_sec": time.time() - self.start_time,
+            **metrics,
+        }
+        with open(self.metrics_path, "a") as f:
+            f.write(json.dumps(record) + "\n")
+        print(record)
+
+if __name__ == "__main__":
+    import argparse
+    def parse_args():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--train_data", type=str, required=True)
+        parser.add_argument("--valid_data", type=str, required=True)
+        parser.add_argument("--checkpoint_path", type=str, default="checkpoint.pt")
+        parser.add_argument("--resume_from", type=str, default=None)
+        parser.add_argument("--vocab_size", type=int, required=True)
+        parser.add_argument("--context_length", type=int, default=128)
+        parser.add_argument("--d_model", type=int, default=128)
+        parser.add_argument("--num_layers", type=int, default=2)
+        parser.add_argument("--num_heads", type=int, default=4)
+        parser.add_argument("--d_ff", type=int, default=256)
+        parser.add_argument("--rope_theta", type=float, default=10000.0)
+        parser.add_argument("--batch_size", type=int, default=4)
+        parser.add_argument("--lr", type=float, default=3e-4)
+        parser.add_argument("--weight_decay", type=float, default=0.01)
+        parser.add_argument("--max_iters", type=int, default=100)
+        parser.add_argument("--max_grad_norm", type=float, default=1.0)
+        parser.add_argument("--log_interval", type=int, default=10)
+        parser.add_argument("--eval_interval", type=int, default=50)
+        parser.add_argument("--eval_iters", type=int, default=5)
+        parser.add_argument("--save_interval", type=int, default=100)
+        parser.add_argument("--log_dir", type=str, default="runs/debug")
+        parser.add_argument("--device", type=str, default="cpu")
+        return parser.parse_args()
+    args = parse_args()
+    train(args)
